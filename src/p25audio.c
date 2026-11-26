@@ -304,14 +304,16 @@ struct p25_audio_group {
   atomic_flag send_error_logged;
   // RTP sequence numbers by SSRC. A trunked talkgroup's stream moves between channels (each its
   // own struct p25_audio), so its numbering is kept here to stay continuous for the listener,
-  // and every packet takes its number from here (take_seq())
+  // and every packet takes its number from here (take_seq()). When the table is full the stream
+  // that sent longest ago makes room
   pthread_mutex_t lock;
   struct {
     uint32_t ssrc;
     uint16_t seq;                       // of the SSRC's next packet
     bool used;
-  } seqs[64];
-  int next_seq;                         // slot reused next when the table is full
+    uint64_t sent;                      // the group's count of sends when it last sent
+  } seqs[256];
+  uint64_t sends;
 };
 
 static socklen_t socklen(struct sockaddr_storage const *s){
@@ -429,29 +431,30 @@ void p25_audio_close(struct p25_audio_group *g){
 // first has gone past, and the listener would drop its packets as duplicates. An SSRC not in
 // the table starts at 'first', the sender's own count: a random number at the start of a
 // transmission, then one past its last packet, so a stream whose entry was reused for another
-// SSRC meanwhile (the table holds 64) carries on where it was
+// SSRC meanwhile (the table holds 256) carries on where it was
 static uint16_t take_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t first){
   int const n = (int)(sizeof g->seqs / sizeof g->seqs[0]);
   pthread_mutex_lock(&g->lock);
-  int slot = -1;
+  int slot = -1,free_slot = -1,stalest = 0;
   for(int i=0; i < n; i++){
     if(g->seqs[i].used && g->seqs[i].ssrc == ssrc){
       slot = i;
       break;
     }
-    if(slot < 0 && !g->seqs[i].used)
-      slot = i;
+    if(!g->seqs[i].used){
+      if(free_slot < 0)
+        free_slot = i;
+    } else if(g->seqs[i].sent < g->seqs[stalest].sent)
+      stalest = i;
   }
   if(slot < 0){
-    slot = g->next_seq;
-    g->next_seq = (g->next_seq + 1) % n;
-  }
-  if(!g->seqs[slot].used || g->seqs[slot].ssrc != ssrc){
+    slot = free_slot >= 0 ? free_slot : stalest;
     g->seqs[slot].ssrc = ssrc;
     g->seqs[slot].seq = first;
     g->seqs[slot].used = true;
   }
   uint16_t const seq = g->seqs[slot].seq++;
+  g->seqs[slot].sent = ++g->sends;
   pthread_mutex_unlock(&g->lock);
   return seq;
 }
