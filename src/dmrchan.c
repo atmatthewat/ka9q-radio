@@ -2,6 +2,7 @@
 // joined on the channel's thread (see dmrchan.h)
 // Copyright 2026, Matthew Kaufman, KA6SQG
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -595,7 +596,28 @@ void dmr_chan_samples(struct dmr_chan *c,float complex const *iq,int n,int64_t w
   // stream_us() reads this block's start during the block: good to a block (20 ms), against a 1 s limit
   c->block_us = when_us;
   c->block_start = c->samples;
-  dmr_rx_samples(c->rx,iq,n); // on_burst(), on_symbol() and the tracker's callbacks run in here
+  // A NaN or infinity would stay in the gain control, the timing loop and the integrators for good (one
+  // made the channel deaf for the rest of the session): such a sample goes in as 0, and is counted
+  int bad = 0;
+  for(int i=0; i < n && bad == 0; i++)
+    if(!isfinite(crealf(iq[i])) || !isfinite(cimagf(iq[i])))
+      bad = 1;
+  if(bad == 0)
+    dmr_rx_samples(c->rx,iq,n); // on_burst(), on_symbol() and the tracker's callbacks run in here
+  else {
+    float complex clean[512];
+    for(int i=0; i < n;){
+      int const k = n - i < 512 ? n - i : 512;
+      for(int j=0; j < k; j++){
+        float complex const s = iq[i + j];
+        bool const ok = isfinite(crealf(s)) && isfinite(cimagf(s));
+        clean[j] = ok ? s : 0;
+        c->stats.nonfinite += !ok;
+      }
+      dmr_rx_samples(c->rx,clean,k);
+      i += k;
+    }
+  }
   c->samples += (uint64_t)n;
   c->stats.samples += (uint64_t)n;
   if(idle(c))

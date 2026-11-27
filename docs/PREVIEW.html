@@ -2218,8 +2218,9 @@ freq = &quot;857m98125&quot;</pre>
       access to system (RAS) among them, so that every CSBK, voice header,
       terminator and embedded link control word fails its check by the same
       value. With -L such a value, seen twice for the same message type within
-      two minutes, is learned and accepted from then on. A link control word so
-      accepted never says a call is clear.</dd>
+      two minutes, is learned and accepted from then on; it is forgotten only
+      when two minutes pass without it. A link control word so accepted never
+      says a call is clear.</dd>
   <dt id="n,"><a class="permalink" href="#n,"><b>-n, --no-follow</b></a></dt>
   <dd>Do not ask radiod for repeaters: decode only the channels already there,
       and do not probe a dark site.</dd>
@@ -2260,7 +2261,8 @@ freq = &quot;857m98125&quot;</pre>
   <dt id="v,"><a class="permalink" href="#v,"><b>-v, --verbose</b></a></dt>
   <dd>Increase diagnostics; repeat for more. At -v each channel also logs a
       status line and each site a summary, and link control, talker aliases and
-      probes of a dark site are logged.</dd>
+      probes of a dark site are logged. A channel's input samples that are NaN
+      or infinite are taken as 0, and its status line counts them.</dd>
   <dt id="V,"><a class="permalink" href="#V,"><b>-V, --version</b></a></dt>
   <dd>Print version and exit.</dd>
 </dl>

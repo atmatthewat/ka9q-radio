@@ -662,12 +662,19 @@ void dmr_crc_learner_init(struct dmr_crc_learner *l){
   assert(l != NULL);
   memset(l,0,sizeof *l);
   l->window_us = 120000000;
-  l->stale_lookups = 20;
   l->sightings = 2;
 }
-static void learn_remove(struct dmr_learn_key *k,int i){
-  memmove(&k->residuals[i],&k->residuals[i + 1],(size_t)(k->nresiduals - i - 1) * sizeof k->residuals[0]);
-  k->nresiduals--;
+// A key's residuals not seen within the window are forgotten
+static void learn_age(struct dmr_crc_learner *l,struct dmr_learn_key *k,uint64_t now_us){
+  for(int i=0; i < k->nresiduals;){
+    struct dmr_learn_residual const *r = &k->residuals[i];
+    if(now_us >= r->last_us && now_us - r->last_us > l->window_us){
+      memmove(&k->residuals[i],&k->residuals[i + 1],(size_t)(k->nresiduals - i - 1) * sizeof k->residuals[0]);
+      k->nresiduals--;
+      l->aged++;
+    } else
+      i++;
+  }
 }
 bool dmr_crc_learner_check(struct dmr_crc_learner *l,enum dmr_crc_check kind,uint8_t opcode,uint8_t fid,
                            uint32_t residual,uint64_t now_us){
@@ -680,22 +687,19 @@ bool dmr_crc_learner_check(struct dmr_crc_learner *l,enum dmr_crc_check kind,uin
       key = &l->keys[i];
   if(key == NULL){
     if(l->nkeys >= DMR_LEARN_MAX_KEYS){
-      // The key whose newest residual is the oldest goes (one with none first)
-      int stalest = 0;
-      uint64_t oldest = UINT64_MAX;
-      for(int i=0; i < l->nkeys; i++){
-        uint64_t newest = 0;
-        for(int j=0; j < l->keys[i].nresiduals; j++)
-          if(l->keys[i].residuals[j].last_us > newest)
-            newest = l->keys[i].residuals[j].last_us;
-        if(newest < oldest){
-          oldest = newest;
-          stalest = i;
-        }
+      // Room only from keys whose residuals have all aged out: a key still within the window is kept
+      for(int i=0; i < l->nkeys;){
+        learn_age(l,&l->keys[i],now_us);
+        if(l->keys[i].nresiduals == 0){
+          memmove(&l->keys[i],&l->keys[i + 1],(size_t)(l->nkeys - i - 1) * sizeof l->keys[0]);
+          l->nkeys--;
+        } else
+          i++;
       }
-      l->evicted += (uint64_t)l->keys[stalest].nresiduals;
-      memmove(&l->keys[stalest],&l->keys[stalest + 1],(size_t)(l->nkeys - stalest - 1) * sizeof l->keys[0]);
-      l->nkeys--;
+      if(l->nkeys >= DMR_LEARN_MAX_KEYS){
+        l->full++;
+        return false;
+      }
     }
     key = &l->keys[l->nkeys++];
     memset(key,0,sizeof *key);
@@ -703,31 +707,15 @@ bool dmr_crc_learner_check(struct dmr_crc_learner *l,enum dmr_crc_check kind,uin
     key->opcode = opcode;
     key->fid = fid;
   }
-  // Age first: older than the window, or not seen in stale_lookups lookups, is forgotten
-  for(int i=0; i < key->nresiduals;){
-    struct dmr_learn_residual const *r = &key->residuals[i];
-    bool const old = now_us >= r->last_us ? now_us - r->last_us > l->window_us : false;
-    if(old || r->staleness >= l->stale_lookups){
-      learn_remove(key,i);
-      l->evicted++;
-    } else
-      i++;
-  }
+  learn_age(l,key,now_us); // before the lookup, so a residual older than the window counts afresh
   struct dmr_learn_residual *hit = NULL;
-  for(int i=0; i < key->nresiduals; i++){
+  for(int i=0; i < key->nresiduals && hit == NULL; i++)
     if(key->residuals[i].value == residual)
       hit = &key->residuals[i];
-    else
-      key->residuals[i].staleness++;
-  }
   if(hit == NULL){
     if(key->nresiduals >= DMR_LEARN_MAX_RESIDUALS){
-      int stalest = 0;
-      for(int i=1; i < key->nresiduals; i++)
-        if(key->residuals[i].staleness > key->residuals[stalest].staleness)
-          stalest = i;
-      learn_remove(key,stalest);
-      l->evicted++;
+      l->full++; // every one within the window: none is pushed out for this one
+      return false;
     }
     struct dmr_learn_residual *r = &key->residuals[key->nresiduals++];
     memset(r,0,sizeof *r);
@@ -737,7 +725,6 @@ bool dmr_crc_learner_check(struct dmr_crc_learner *l,enum dmr_crc_check kind,uin
     return false;
   }
   hit->sightings++;
-  hit->staleness = 0;
   hit->last_us = now_us;
   if(hit->sightings < l->sightings)
     return false;
