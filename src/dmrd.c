@@ -1889,6 +1889,8 @@ static void status_line(struct decoder const *dp){
     dmr_site_summary(summary,sizeof summary,dp->site);
     decoder_event(dp,0,"%s",summary);
   }
+  if(st.nonfinite != 0)
+    decoder_event(dp,0,"input samples not finite (NaN or infinite), taken as 0: %'llu",(unsigned long long)st.nonfinite);
   if(st.learned[0] + st.learned[1] + st.learned[2] != 0)
     decoder_event(dp,0,"accepted with a learned CRC mask: csbk %'llu lc %'llu emblc %'llu",(unsigned long long)st.learned[0],
                   (unsigned long long)st.learned[1],(unsigned long long)st.learned[2]);

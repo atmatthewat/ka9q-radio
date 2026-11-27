@@ -244,11 +244,14 @@ void dmr_data_options_init(struct dmr_data_options *o); // true, true, 20, DMR_B
 // "RAS", restricted access to system, among them): every CSBK, voice LC header, terminator and embedded
 // LC of such a system fails its check with the same residual each time. sdrtrunk (GPL-3, Dennis Sheirer,
 // DMRCrcMaskManager.java) learns such a residual by observation; this is its rule: a message whose check
-// failed is accepted once its residual has been seen twice for the same key within 2 minutes (and within
-// 20 lookups of that key), and every later one with that residual too. Here the key is (check, opcode,
-// FID), not the opcode alone (Motorola's and Hytera's CSBKO 32 are different messages); a residual older
-// than the window is forgotten before the lookup, not after; the tables are bounded (64 keys, 8 residuals
-// a key, the stalest goes first). The residual, per check (exact: nothing is corrected towards one):
+// failed is accepted once its residual has been seen twice for the same key within 2 minutes, and every
+// later one with that residual too. Here the key is (check, opcode, FID), not the opcode alone
+// (Motorola's and Hytera's CSBKO 32 are different messages). A residual is forgotten only when 2 minutes
+// pass without it, checked before the lookup, not after; sdrtrunk also forgets one after 20 lookups of its
+// key without it, and that is not done here: noise on a busy channel would push the system's own mask
+// out. The tables are bounded (64 keys, 8 residuals a key); a full one takes nothing new until something
+// in it ages out, never pushing out a residual still within the window. The residual, per check (exact:
+// nothing is corrected towards one):
 //   CSBK     the CRC-CCITT mask the 96 bits would pass with (standard 0xA5A5); opcode = CSBKO
 //   RS129    the 96-bit LC's parity XOR the parity of its nine octets (0x969696 header, 0x999999
 //            terminator, 0 Hytera as standard); opcode = FLCO
@@ -264,7 +267,6 @@ char const *dmr_crc_check_name(enum dmr_crc_check k); // "csbk", "lc", "emblc"
 struct dmr_learn_residual {
   uint32_t value;
   uint32_t sightings;
-  uint32_t staleness;           // lookups of the key since it was last seen
   uint64_t last_us;
   uint64_t accepted;
 };
@@ -275,13 +277,13 @@ struct dmr_learn_key {
 };
 struct dmr_crc_learner {
   uint64_t window_us;           // 120 s
-  uint32_t stale_lookups;       // 20
   uint32_t sightings;           // 2
   int nkeys;
   struct dmr_learn_key keys[DMR_LEARN_MAX_KEYS];
   uint64_t lookups[3];          // failed checks offered, by kind
   uint64_t accepted[3];         // ... accepted with a learned residual
-  uint64_t evicted;
+  uint64_t aged;                // residuals forgotten, not seen within the window
+  uint64_t full;                // failed checks not recorded: their key's residuals, or every key, within the window
   // Called the first time a residual is accepted (optional)
   void (*learned)(void *arg,enum dmr_crc_check kind,uint8_t opcode,uint8_t fid,uint32_t residual);
   void *learned_arg;

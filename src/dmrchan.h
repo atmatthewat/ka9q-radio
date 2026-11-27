@@ -93,6 +93,7 @@ void dmr_chan_end_call(struct dmr_chan *c,uint8_t slot);
 
 struct dmr_chan_stats {
   uint64_t samples;
+  uint64_t nonfinite;              // samples with a NaN or infinite part, taken as 0
   uint64_t bursts;
   uint64_t syncs;
   uint64_t acquisitions;

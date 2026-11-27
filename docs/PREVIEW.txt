@@ -2001,8 +2001,9 @@ OPTIONS
 	      every CSBK, voice header, terminator and embedded link control
 	      word fails its check by the same value. With -L such a value,
 	      seen twice for the same message type within two minutes, is
-	      learned and accepted from then on. A link control word so
-	      accepted never says a call is clear.
+	      learned and accepted from then on; it is forgotten only when two
+	      minutes pass without it.	A link control word so accepted never
+	      says a call is clear.
 
        -n, --no-follow
 	      Do not ask radiod for repeaters: decode only the channels
@@ -2047,7 +2048,9 @@ OPTIONS
        -v, --verbose
 	      Increase diagnostics; repeat for more. At -v each channel also
 	      logs a status line and each site a summary, and link control,
-	      talker aliases and probes of a dark site are logged.
+	      talker aliases and probes of a dark site are logged. A channel's
+	      input samples that are NaN or infinite are taken as 0, and its
+	      status line counts them.
 
        -V, --version
 	      Print version and exit.
