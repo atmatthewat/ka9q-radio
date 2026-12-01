@@ -98,6 +98,7 @@ struct dmr_chan_stats {
   uint64_t syncs;
   uint64_t acquisitions;
   uint64_t voice_bursts;
+  uint64_t voice_by_slot[3];       // ... by timeslot (0: not known yet)
   uint64_t frames_clear;
   uint64_t frames_encrypted;
   uint64_t frames_unconfirmed;

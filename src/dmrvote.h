@@ -40,7 +40,8 @@ void dmr_voter_set_end_handler(struct dmr_voter *v,dmr_vote_end_fn fn,void *arg)
 // One clear AMBE+2 frame (72 bits as sent, one per byte) at sender time 'when' for stream 'ssrc' from
 // repeater 'channel' (its SSRC) and 'slot'. 'description' names the stream in its status (the first
 // frame's is used). own_ssrc: the stream this repeater slot's frames go to instead if they turn out
-// to be another conversation than the stream's (0: none, they are then dropped)
+// to be another conversation than the stream's (0, or 'ssrc' itself: none, they are then dropped); unique
+// per receiver and slot, or two receivers' other conversations would meet there
 // 'receiver' tells sources apart and must be unique per receiver: two radiods on one frequency may send
 // it under one SSRC. 'label' is what results call the source (its channel SSRC)
 void dmr_voter_frame(struct dmr_voter *v,uint32_t ssrc,uint32_t own_ssrc,char const *description,uint32_t receiver,uint32_t label,int slot,

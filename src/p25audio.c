@@ -434,28 +434,41 @@ static uint16_t get_seq(struct p25_audio_group *g,uint32_t ssrc){
   pthread_mutex_unlock(&g->lock);
   return seq;
 }
-static void put_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t seq){
+// The table entry for a stream, made if it has none (a free one, else the stalest); under g->lock
+static int seq_entry(struct p25_audio_group *g,uint32_t ssrc){
   int const n = (int)(sizeof g->seqs / sizeof g->seqs[0]);
-  pthread_mutex_lock(&g->lock);
-  int slot = -1,free_slot = -1,stalest = 0;
+  int free_slot = -1,stalest = 0;
   for(int i=0; i < n; i++){
-    if(g->seqs[i].used && g->seqs[i].ssrc == ssrc){
-      slot = i;
-      break;
-    }
+    if(g->seqs[i].used && g->seqs[i].ssrc == ssrc)
+      return i;
     if(!g->seqs[i].used){
       if(free_slot < 0)
         free_slot = i;
     } else if(g->seqs[i].sent < g->seqs[stalest].sent)
       stalest = i;
   }
-  if(slot < 0)
-    slot = free_slot >= 0 ? free_slot : stalest;
+  int const slot = free_slot >= 0 ? free_slot : stalest;
   g->seqs[slot].ssrc = ssrc;
-  g->seqs[slot].seq = seq;
+  g->seqs[slot].seq = (uint16_t)random();
   g->seqs[slot].used = true;
+  return slot;
+}
+static void put_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t seq){
+  pthread_mutex_lock(&g->lock);
+  int const slot = seq_entry(g,ssrc);
+  g->seqs[slot].seq = seq;
   g->seqs[slot].sent = ++g->sends;
   pthread_mutex_unlock(&g->lock);
+}
+// A packet's sequence number, taken and advanced in one step: threads sending under one SSRC (two
+// decoders' packets for one destination) never get the same one
+static uint16_t next_seq(struct p25_audio_group *g,uint32_t ssrc){
+  pthread_mutex_lock(&g->lock);
+  int const slot = seq_entry(g,ssrc);
+  uint16_t const seq = g->seqs[slot].seq++;
+  g->seqs[slot].sent = ++g->sends;
+  pthread_mutex_unlock(&g->lock);
+  return seq;
 }
 
 void p25_datagram_send(struct p25_audio_group *g,uint32_t ssrc,uint32_t timestamp,bool marker,uint8_t const *payload,size_t len){
@@ -464,7 +477,7 @@ void p25_datagram_send(struct p25_audio_group *g,uint32_t ssrc,uint32_t timestam
   uint8_t packet[RTP_MIN_SIZE + 4096];
   if(len > sizeof packet - RTP_MIN_SIZE)
     return;
-  uint16_t const seq = get_seq(g,ssrc);
+  uint16_t const seq = next_seq(g,ssrc);
   struct rtp_header rtp = {
     .version = RTP_VERS,
     .type = g->pt,
@@ -476,7 +489,6 @@ void p25_datagram_send(struct p25_audio_group *g,uint32_t ssrc,uint32_t timestam
   uint8_t *dp = hton_rtp(packet,&rtp);
   memcpy(dp,payload,len);
   dp += len;
-  put_seq(g,ssrc,(uint16_t)(seq + 1));
   if(sendto(g->fd,packet,dp - packet,0,(struct sockaddr const *)&g->data,socklen(&g->data)) < 0
      && !atomic_flag_test_and_set(&g->send_error_logged))
     fprintf(stderr,"p25 audio: datagram send failed: %s (reported once)\n",strerror(errno));

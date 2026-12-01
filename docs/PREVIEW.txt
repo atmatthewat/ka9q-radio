@@ -2023,7 +2023,8 @@ OPTIONS
 
        -m n, --max-calls n
 	      Follow at most n calls at once. Rest channels and probes do not
-	      count.  Default: no limit.
+	      count, and two calls on the two timeslots of one repeater count
+	      once.  Default: no limit.
 
        -S ssrc, --ssrc ssrc
 	      Decode only this channel. Turns call following off.
