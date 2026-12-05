@@ -661,8 +661,11 @@ static void apply_lc(struct dmr_call_tracker *t,struct dmr_transmission *tx,uint
       tx->algorithm = lc->flco; // a PI header's content where an LC is expected: 0x21
       tx->key_id = lc->u.encryption.key_id;
       tx->mi = lc->u.encryption.mi;
-      // Taken as the MI of the superframe it came in (an embedded LC), or of the first (one before the
-      // voice), as a PI header's: one source for this LC, and none for which superframe it names
+      // Which superframe's MI this is, nothing says: there is one source for this LC (sdrtrunk) and no
+      // capture. Taken, unverified, as the MI of the superframe whose four bursts completed it (an
+      // embedded LC), stepped from the next burst A; one before the voice is the first superframe's, as a
+      // PI header's. It might instead name the next superframe's, as a hidden IV does; a capture of an
+      // encrypted call carrying it would settle which. The reference decoder makes the same choice
       tx->mi_in_use = tx->voice_bursts > 0;
       tx->next_mi_known = false;
     }
