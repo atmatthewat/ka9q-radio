@@ -37,9 +37,13 @@ enum dmr_lc_kind {
   DMR_LC_GPS_INFO,                       // FLCO 0x08
   DMR_LC_TERMINATOR_DATA,                // FID 0x00 FLCO 0x30
   DMR_LC_MOTOROLA_GROUP_VOICE,           // FID 0x10 FLCO 0x00
+  DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE,    // FID 0x10 FLCO 0x03
   DMR_LC_CAP_PLUS_WIDE_AREA_VOICE,       // FID 0x10 FLCO 0x04
+  DMR_LC_CAP_PLUS_PRIVATE_VOICE,         // FID 0x10 FLCO 0x07
   DMR_LC_CAP_MAX_GROUP_VOICE,            // FID 0x10 FLCO 0x10
-  DMR_LC_CAP_PLUS_ENCRYPTED_VOICE,       // FID 0x10 FLCO 0x20
+  DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE,     // FID 0x10 FLCO 0x13
+  DMR_LC_MOTOROLA_RAS_GROUP_VOICE,       // FID 0x10 FLCO 0x20
+  DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE, // FID 0x10 FLCO 0x23
   DMR_LC_MOTOROLA_ENCRYPTION_PARAMETERS, // FID 0x10 FLCO 0x21
   DMR_LC_HYTERA_GROUP_VOICE,             // FID 0x68 / 0x08 FLCO 0x00
   DMR_LC_HYTERA_UNIT_TO_UNIT_VOICE,      // FID 0x68 / 0x08 FLCO 0x03
@@ -51,9 +55,10 @@ char const *dmr_lc_kind_name(enum dmr_lc_kind k);
 // Which member of struct dmr_lc's union is filled (several kinds share a layout)
 enum dmr_lc_body {
   DMR_LCB_UNKNOWN = 0,            // bytes[] is all there is
-  DMR_LCB_VOICE_USER,             // GROUP_VOICE, UNIT_TO_UNIT_VOICE, MOTOROLA_GROUP_VOICE, CAP_MAX_GROUP_VOICE, HYTERA_GROUP_VOICE
+  DMR_LCB_VOICE_USER,             // GROUP_VOICE, UNIT_TO_UNIT_VOICE, HYTERA_GROUP_VOICE and the Motorola kinds
+                                  // but CAP_PLUS_WIDE_AREA_VOICE and CAP_PLUS_PRIVATE_VOICE
   DMR_LCB_CAP_PLUS_WIDE_AREA_VOICE,
-  DMR_LCB_CAP_PLUS_ENCRYPTED_VOICE,
+  DMR_LCB_CAP_PLUS_PRIVATE_VOICE,
   DMR_LCB_ENCRYPTION_PARAMETERS,
   DMR_LCB_HYTERA_VOICE,           // HYTERA_UNIT_TO_UNIT_VOICE, HYTERA_TERMINATOR
   DMR_LCB_HYTERA_XPT_GRANT,
@@ -78,12 +83,13 @@ struct dmr_lc_cap_plus_wide_area_voice {
   uint8_t rest_lsn;        // bits 51-55: the rest channel's logical slot number; 0 = none given
   uint16_t source;         // bits 56-71
 };
-// Capacity Plus voice channel user seen on encrypted calls
-struct dmr_lc_cap_plus_encrypted_voice {
+// Capacity Plus private voice (dmrmsg.c says whose layout): the called radio where the standard layout
+// has it, a rest LSN and a 16-bit source
+struct dmr_lc_cap_plus_private_voice {
   uint8_t options;
-  uint8_t unknown1;        // bits 24-31
-  uint16_t target;         // bits 32-47 (a talkgroup, as sdrtrunk reads it)
-  uint8_t unknown2;        // bits 48-55
+  uint32_t target;         // bits 24-47: the called radio
+  uint8_t unknown;         // bits 48-51
+  uint8_t rest_lsn;        // bits 52-55; shown, not used (the wide-area voice LC and Short LC move the rest channel)
   uint16_t source;         // bits 56-71
 };
 // Motorola encryption parameters where an LC is expected: a PI header's content cut to 72 bits
@@ -153,7 +159,7 @@ struct dmr_lc {
   union {
     struct dmr_lc_voice_user voice_user;
     struct dmr_lc_cap_plus_wide_area_voice wide_area;
-    struct dmr_lc_cap_plus_encrypted_voice cap_plus_encrypted;
+    struct dmr_lc_cap_plus_private_voice cap_plus_private;
     struct dmr_lc_encryption_parameters encryption;
     struct dmr_lc_hytera_voice hytera_voice;
     struct dmr_lc_hytera_xpt_grant xpt_grant;
@@ -452,6 +458,9 @@ struct dmr_hidden_iv {
   int golay_errors;        // bits corrected over the three words (0-9)
 };
 int dmr_hidden_iv_describe(char *buf,size_t size,struct dmr_hidden_iv const *iv);
+// The message indicator of the superframe after (before) one whose MI is mi (dmrmsg.c)
+uint32_t dmr_mi_next(uint32_t mi);
+uint32_t dmr_mi_previous(uint32_t mi);
 uint8_t dmr_hidden_iv_crc4(uint32_t iv);
 // The four hidden bits of each of a burst's three frames (frame bits 71, 67, 63, 59, msb first)
 void dmr_hidden_iv_nibbles(uint8_t nibbles[3],struct dmr_burst const *b);
@@ -576,6 +585,7 @@ int dmr_talker_alias_describe(char *buf,size_t size,struct dmr_talker_alias cons
 struct dmr_ta_assembler {
   bool have_header;
   struct dmr_lc_talker_alias_header header;
+  uint8_t fid;                // the header's
   bool have_block[3];
   uint8_t blocks[3][56];
   bool have_reported;

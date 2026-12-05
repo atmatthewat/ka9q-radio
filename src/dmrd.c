@@ -138,6 +138,7 @@ struct configured_site {
   int color_code;
   bool learn_crc_masks;
   bool compressed_talkgroups;
+  bool xpt_addresses;      // type hytera_xpt
   struct dmr_site *site;
   struct dmr_control_log *log;
   _Atomic int64_t latest;  // the latest signal time any of its channels has decoded, ns since the GPS epoch
@@ -1061,6 +1062,7 @@ static void *decode_task(void *arg){
       config.color_code = Color_code;
       config.learn_crc_masks = Learn_crc_masks;
       config.compressed_talkgroups = false;
+      config.xpt_addresses = System_type == DMR_SYSTEM_HYTERA_XPT;
     }
     if(dec.configured == NULL && dec.site == NULL){
       struct configured_channel *ch = NULL;
@@ -1077,6 +1079,7 @@ static void *decode_task(void *arg){
         config.color_code = dec.configured->color_code;
         config.learn_crc_masks = dec.configured->learn_crc_masks;
         config.compressed_talkgroups = dec.configured->compressed_talkgroups;
+        config.xpt_addresses = dec.configured->xpt_addresses;
       }
     }
     if(dec.configured != NULL){
@@ -1332,6 +1335,7 @@ static void load_sites(char const *file){
       fprintf(stderr,"%s [%s]: bad %s\n",file,name,cs->color_code < -2 ? "color-code (0-15, track or any)" : "type");
       exit(EX_USAGE);
     }
+    cs->xpt_addresses = type == DMR_SYSTEM_HYTERA_XPT;
     // The frequencies, and their LCNs
     char const * const freqs = config_getstring(table,name,"freq",NULL);
     char const * const lcns = config_getstring(table,name,"lcn","");

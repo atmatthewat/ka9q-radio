@@ -58,6 +58,7 @@ static inline bool dmr_chref_has_frequency(struct dmr_channel_ref const *c){
 struct dmr_channel_ref dmr_chref_none(void);
 struct dmr_channel_ref dmr_chref_from_lsn(int lsn);              // NONE for an LSN outside 1-255
 struct dmr_channel_ref dmr_chref_from_tier3(int lcn,int timeslot); // lcn to 12 bits; timeslot other than 1, 2 = 0
+struct dmr_channel_ref dmr_chref_from_lpcn(int lpcn,int timeslot); // the same, but 0 and 4095 name no channel
 struct dmr_channel_ref dmr_chref_from_absolute(int lcn,int timeslot,uint64_t downlink_hz,uint64_t uplink_hz);
 // "LSN 3 (LCN 2 TS1)", "LCN 100 TS2", "LCN 100 TS1 451.012500 MHz", "no channel"
 int dmr_chref_describe(char *buf,size_t size,struct dmr_channel_ref const *c);
@@ -85,9 +86,11 @@ static inline uint64_t dmr_cgap_uplink_hz(struct dmr_cgap const *p){
 static inline uint64_t dmr_cgap_downlink_hz(struct dmr_cgap const *p){
   return (uint64_t)p->downlink_mhz * 1000000ull + (uint64_t)p->downlink_steps * 125ull;
 }
-// CDEF type 0, a downlink, and step counts below one MHz
+// CDEF type 0, a downlink of 50-999 MHz (TS 102 361-4 annex C.1.1.4 table C.7, the RXMHz range; dsd-neo
+// dmr_abs_params.c checks the same; the uplink is not tuned and not checked), and step counts below one MHz
 static inline bool dmr_cgap_plausible(struct dmr_cgap const *p){
-  return p->cdef_type == 0 && p->downlink_mhz != 0 && p->downlink_steps < 8000 && p->uplink_steps < 8000;
+  return p->cdef_type == 0 && p->downlink_mhz >= 50 && p->downlink_mhz <= 999 && p->downlink_steps < 8000
+    && p->uplink_steps < 8000;
 }
 struct dmr_channel_ref dmr_cgap_channel(struct dmr_cgap const *p,int timeslot);
 int dmr_cgap_describe(char *buf,size_t size,struct dmr_cgap const *p); // "CG_AP LCN 5 cc=1 down=... up=... MHz"
@@ -469,8 +472,11 @@ struct dmr_csbk_con_plus_voice_channel_user {
   uint32_t source;              // 16-39
   uint32_t group;               // 40-63
   struct dmr_con_plus_slot slot; // 64-68
-  uint8_t unknown;              // 72-79
+  uint8_t call_type;            // 72-79: 3 a private call (group is then the called radio), 2 a group call
 };
+static inline bool dmr_con_plus_private(struct dmr_csbk_con_plus_voice_channel_user const *v){
+  return v->call_type == 3;
+}
 struct dmr_csbk_con_plus_data_channel_grant {
   uint32_t target;              // 16-39
   struct dmr_con_plus_slot slot; // 40-44

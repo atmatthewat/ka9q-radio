@@ -552,7 +552,8 @@ static struct dmr_transmission *start_with_voice(struct dmr_call_tracker *t,uint
   if(from != NULL){
     tx->algorithm = from->algorithm;
     tx->key_id = from->key_id;
-    tx->mi = from->mi;
+    tx->mi = from->mi; // some superframes back: stepped from here on, until a hidden IV puts it right
+    tx->mi_in_use = from->mi != 0;
     tx->lc_encrypted = from->lc_encrypted;
     tx->parameters_encrypted = from->parameters_encrypted;
     update_state(t,tx,BY_CARRIED);
@@ -630,13 +631,19 @@ static void after_gap(struct dmr_call_tracker *t,struct dmr_transmission *tx){
 // What a checked LC of this transmission says: identity, then privacy. may_say_clear: false for an LC
 // valid only through a learned CRC residual (dmrmsg.h), and an embedded LC whose fragments may span a
 // gap: they give identity and may say encrypted, never clear
-// identity_of(): dmr_lc_voice_identity() with the system's talkgroup form applied
-// (config.compressed_talkgroups): every identity the tracker reads comes through here, so two LCs of
+// identity_of(): dmr_lc_voice_identity() with the system's address forms applied (config.xpt_addresses,
+// config.compressed_talkgroups): every identity the tracker reads comes through here, so two LCs of
 // one call compare alike. An LC naming source 0 is an identity whose talker is not known yet
 // (other_call(), adopt_identity())
 static bool identity_of(struct dmr_call_tracker const *t,struct dmr_lc const *lc,struct dmr_voice_identity *id){
   if(!dmr_lc_voice_identity(lc,id))
     return false;
+  if(t->config.xpt_addresses && id->address_bits == 24
+     && (lc->kind == DMR_LC_GROUP_VOICE || lc->kind == DMR_LC_UNIT_TO_UNIT_VOICE || lc->kind == DMR_LC_HYTERA_GROUP_VOICE)){
+    id->destination &= 0xffff; // bits 32-47 (dmrcall.h)
+    id->source &= 0xffff;      // bits 56-71
+    id->address_bits = 16;
+  }
   if(t->config.compressed_talkgroups && id->group && id->address_bits == 24)
     id->destination = dmr_hytera_dialable_talkgroup(id->destination);
   return true;
@@ -654,6 +661,10 @@ static void apply_lc(struct dmr_call_tracker *t,struct dmr_transmission *tx,uint
       tx->algorithm = lc->flco; // a PI header's content where an LC is expected: 0x21
       tx->key_id = lc->u.encryption.key_id;
       tx->mi = lc->u.encryption.mi;
+      // Taken as the MI of the superframe it came in (an embedded LC), or of the first (one before the
+      // voice), as a PI header's: one source for this LC, and none for which superframe it names
+      tx->mi_in_use = tx->voice_bursts > 0;
+      tx->next_mi_known = false;
     }
     lc_says(t,tx,true);
     break;
@@ -714,7 +725,9 @@ static void on_pi_header(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burs
   note_burst(tx,b);
   tx->algorithm = pi->algorithm_id;
   tx->key_id = pi->key_id;
-  tx->mi = pi->mi;
+  tx->mi = pi->mi; // the first superframe's
+  tx->mi_in_use = false;
+  tx->next_mi_known = false;
   parameters_say(t,tx,true,BY_PI_HEADER);
 }
 
@@ -799,6 +812,16 @@ static void add_frames(struct dmr_call_tracker *t,struct dmr_transmission *tx,ui
   }
 }
 
+// Burst A: a superframe begins, with the MI a hidden IV named for it, else the step from the last one's
+// (dmr_mi_next(): the MI changes every superframe), else the first superframe's (a PI header's)
+static void superframe_begins(struct dmr_transmission *tx){
+  if(tx->next_mi_known)
+    tx->mi = tx->next_mi;
+  else if(tx->mi_in_use)
+    tx->mi = dmr_mi_next(tx->mi);
+  tx->next_mi_known = false;
+}
+
 static void on_voice(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burst const *b,struct dmr_burst_messages const *m,
                      uint64_t now){
   struct dmr_call_config const *cfg = &t->config;
@@ -849,7 +872,8 @@ static void on_voice(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burst co
   if(tx->active && has_embedded_id && other_call(tx,&embedded_id)){
     bool const lc_encrypted = tx->lc_encrypted,parameters_encrypted = tx->parameters_encrypted;
     uint8_t const algorithm = tx->algorithm,key_id = tx->key_id;
-    uint32_t const mi = tx->mi;
+    uint32_t const mi = tx->mi,next_mi = tx->next_mi;
+    bool const mi_in_use = tx->mi_in_use,next_mi_known = tx->next_mi_known;
     // The LC's four bursts are one superframe's (TS 102 361-1 7.1.3.0), so the LC that names the new
     // talker is its own word: the bursts since the gap carry over, and it may say clear below
     uint32_t const since_gap = tx->bursts_since_gap;
@@ -861,6 +885,9 @@ static void on_voice(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burst co
     tx->algorithm = algorithm;
     tx->key_id = key_id;
     tx->mi = mi;
+    tx->mi_in_use = mi_in_use;
+    tx->next_mi = next_mi;
+    tx->next_mi_known = next_mi_known;
     update_state(t,tx,BY_CARRIED);
   }
   if(!tx->active)
@@ -878,6 +905,10 @@ static void on_voice(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burst co
     tx->position = position;
     tx->position_us = now;
   }
+  if(position == 0)
+    superframe_begins(tx);
+  if(tx->mi != 0)
+    tx->mi_in_use = true; // this voice is some superframe's: the next burst A steps the MI
 
   // What this burst says: it applies to the burst's own frames too
   if(b->kind != DMR_KIND_VOICE_A && b->emb_valid){
@@ -907,8 +938,18 @@ static void on_voice(struct dmr_call_tracker *t,uint8_t slot,struct dmr_burst co
   }
   if(tx->identity_known)
     announce_start(t,tx,slot); // voice has begun: the talker may never be named
+  // The hidden IV completed in burst F is the next superframe's MI; to a late entrant it also gives
+  // this one's (the frames of bursts A-E have gone out without it)
   if(m->has_hidden_iv && tx->state == DMR_ENC_ENCRYPTED && tx->confirmed){
-    tx->mi = m->hidden_iv.iv;
+    uint32_t const iv = m->hidden_iv.iv;
+    if(tx->mi != 0 && tx->mi_in_use && dmr_mi_next(tx->mi) == iv)
+      c->hidden_ivs_predicted++;
+    if(tx->mi == 0){
+      tx->mi = dmr_mi_previous(iv);
+      tx->mi_in_use = true;
+    }
+    tx->next_mi = iv;
+    tx->next_mi_known = true;
     c->hidden_ivs_used++;
   }
 

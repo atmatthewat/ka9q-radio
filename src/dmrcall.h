@@ -69,6 +69,14 @@ struct dmr_call_config {
   // (dmr_hytera_dialable_talkgroup()) before it is used for anything. Unit addresses and the vendor short
   // forms (8 / 16 bits) are not. False by default
   bool compressed_talkgroups;
+  // A Hytera XPT site: its group and unit-to-unit voice LCs (FLCO 0 and 3 under FID 0x00, 0x68 or 0x08)
+  // carry 16-bit addresses, the destination in bits 32-47 and the source in 56-71, the layout of
+  // Hytera's own FLCO 3 (octets 3 and 6 are other fields). Read as the standard 24 bits they give
+  // talkgroups that match nothing, not the XPT grant's 16-bit target. trunk-recorder-pro (GPL-3,
+  // crates/trunk-core/src/dmr/hytera.rs and docs/developer/protocols/xpt.md, 9fc59847 and df1310ec),
+  // checked there on an on-air capture. False by default; FID 0x68 alone occurs on other Hytera
+  // systems, which keep 24 bits
+  bool xpt_addresses;
 };
 void dmr_call_config_init(struct dmr_call_config *c);
 
@@ -121,7 +129,7 @@ struct dmr_voice_record {
   uint8_t key_id;
   uint8_t fid;               // feature set ID of the call's LC
   uint8_t fec_errors;        // c0 + c1 Golay corrections of the frame
-  uint32_t message_indicator; // the 32-bit MI; 0 = none
+  uint32_t message_indicator; // the 32-bit MI of the frame's superframe (dmrcall.c); 0 = none
   uint32_t system_tag;
   uint16_t lcn;
   uint8_t voice[DMR_VOICE_FRAME_BYTES]; // the 72 AMBE+2 bits as sent, first in voice[0]'s 0x80
@@ -210,6 +218,7 @@ struct dmr_call_counters {
   uint64_t encrypted_then_clear;   // Encrypted -> Clear: the words that said so were undone
   uint64_t terminator_says_encrypted;
   uint64_t hidden_ivs_used;
+  uint64_t hidden_ivs_predicted;   // ... that equalled the step from the superframe's MI
   // EMB PI (counted, never used) against the transmission's LC in voice bursts with a valid EMB, added
   // at its end: emb_pi[pi][lc], lc 0 no voice LC read, 1 the LCs said clear, 2 an LC said encrypted
   uint64_t emb_pi[2][3];
@@ -254,7 +263,10 @@ struct dmr_transmission {
   bool confirmed;              // a word of this transmission said encrypted (not only carried)
   uint8_t algorithm;
   uint8_t key_id;
-  uint32_t mi;
+  uint32_t mi;                 // the current superframe's; 0 = not known
+  bool mi_in_use;              // mi is a superframe's already, so the next burst A steps it (dmr_mi_next)
+  bool next_mi_known;          // a hidden IV named the next superframe's
+  uint32_t next_mi;
 
   enum dmr_station mode;
   uint8_t color_code;

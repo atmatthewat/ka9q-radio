@@ -253,7 +253,11 @@ void dmr_data_header_parse(struct dmr_data_header *h,uint8_t const info96[96],bo
         h->algorithm = (uint8_t)bits_to_uint(b + 16,8);
         h->key_id = (uint8_t)bits_to_uint(b + 24,8);
         h->iv = bits_to_uint(b + 48,32);
-        h->marks_encrypted = true;
+        // Encrypted only when bits 20-23 are 1, bits 17-19 then the algorithm (1 ARC4, 2 DES, 4 AES-128,
+        // 5 AES-256), as DSD-FME (dmr_block.c:455-461 at d6b64f3) and dsd-neo (dmr_block.c:451-462 at
+        // add257a) read it. sdrtrunk takes every Motorola P_HEAD as encryption (PacketSequence.java:103-105),
+        // which kept the LRRP and ARS parsers off packets that were not. The octet is kept whole in algorithm
+        h->marks_encrypted = (h->algorithm & 0x0f) == 1;
       }
     } else if(h->mfid == DMR_FID_HYTERA_68){
       h->kind = DMR_DH_HYTERA_ENCRYPTION;

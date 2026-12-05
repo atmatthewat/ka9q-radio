@@ -189,6 +189,17 @@ struct dmr_channel_ref dmr_chref_from_tier3(int lcn,int timeslot){
   c.timeslot = (uint8_t)(timeslot == 1 || timeslot == 2 ? timeslot : 0);
   return c;
 }
+// An ETSI Tier III physical channel number (TS 102 361-4 7.1.1.1.1.1.1 a and c, and the same rule in
+// every grant, P_CLEAR, C_MOVE and C_BCAST): 0 is invalid, 1-4094 a logical channel number, 4095 "the
+// frequencies are in a CG_AP block that follows" (a multi-block grant, whose CG_AP is read on its own).
+// So 0 and 4095 name no channel (DSD-FME dmr_csbk.c:107-109, 198 and dsd-neo read them so). Not for
+// Capacity Max's own updates, whose numbering is Motorola's (dmr_chref_from_tier3)
+struct dmr_channel_ref dmr_chref_from_lpcn(int lpcn,int timeslot){
+  int const n = lpcn & 0xFFF;
+  if(n == 0 || n == 0xFFF)
+    return dmr_chref_none();
+  return dmr_chref_from_tier3(n,timeslot);
+}
 struct dmr_channel_ref dmr_chref_from_absolute(int lcn,int timeslot,uint64_t downlink_hz,uint64_t uplink_hz){
   struct dmr_channel_ref c = dmr_chref_from_tier3(lcn,timeslot);
   c.kind = DMR_CHREF_ABSOLUTE;
@@ -758,7 +769,7 @@ uint32_t dmr_csbk_grant_caller(struct dmr_csbk_grant const *g){
   return grant_target_is_source(g) ? g->destination : g->source;
 }
 struct dmr_channel_ref dmr_csbk_grant_channel(struct dmr_csbk_grant const *g){
-  return dmr_chref_from_tier3(g->lcn,g->timeslot);
+  return dmr_chref_from_lpcn(g->lcn,g->timeslot);
 }
 static void append_chref(char *buf,size_t size,size_t *len,struct dmr_channel_ref const *c){
   char text[96];
@@ -814,7 +825,7 @@ static void parse_clear(struct dmr_csbk_clear *c,struct dmr_csbk_block const *k)
 }
 static void describe_clear(char *buf,size_t size,size_t *len,struct dmr_csbk_clear const *c){
   append(buf,size,len,"P_CLEAR return to ");
-  struct dmr_channel_ref const ch = dmr_chref_from_tier3(c->lcn,1);
+  struct dmr_channel_ref const ch = dmr_chref_from_lpcn(c->lcn,1);
   append_chref(buf,size,len,&ch);
   append(buf,size,len,"%s",c->target_is_talkgroup ? " tg=" : " to=");
   append_address(buf,size,len,c->destination);
@@ -845,7 +856,7 @@ static void parse_move_tscc(struct dmr_csbk_move_tscc *m,struct dmr_csbk_block c
 }
 static void describe_move_tscc(char *buf,size_t size,size_t *len,struct dmr_csbk_move_tscc const *m){
   append(buf,size,len,"C_MOVE control channel to ");
-  struct dmr_channel_ref const ch = dmr_chref_from_tier3(m->lcn,1);
+  struct dmr_channel_ref const ch = dmr_chref_from_lpcn(m->lcn,1);
   append_chref(buf,size,len,&ch);
   if(m->radio != 0){
     append(buf,size,len," to=");
@@ -1188,13 +1199,16 @@ static void describe_con_plus_neighbors(char *buf,size_t size,size_t *len,struct
   }
   append(buf,size,len," trailing=%06X",n->trailing);
 }
-// Connect Plus voice channel user (sdrtrunk ConnectPlusVoiceChannelUser.java:43-47; OP25 (GPL-3, Max H. Parke KA1RBI, Graham J. Norbury et al.) dmr_slot.cc:294-298)
+// Connect Plus voice channel user (sdrtrunk ConnectPlusVoiceChannelUser.java:43-47; OP25 (GPL-3, Max H. Parke KA1RBI, Graham J. Norbury et al.) dmr_slot.cc:294-298).
+// Bits 72-79, unknown to both, are the call type in DSD-FME (dmr_csbk.c:1793-1823 at d6b64f3, two payloads
+// quoted) and dsd-neo (dmr_csbk.c:2575-2589 at add257a): 2 a group call, 3 a private call; any other value is
+// taken as a group call
 static void parse_con_plus_voice_channel_user(struct dmr_csbk_con_plus_voice_channel_user *v,struct dmr_csbk_block const *k){
   memset(v,0,sizeof *v);
   v->source = dmr_csbk_bits(k,16,24);
   v->group = dmr_csbk_bits(k,40,24);
   parse_con_plus_slot(&v->slot,k,64);
-  v->unknown = (uint8_t)dmr_csbk_bits(k,72,8);
+  v->call_type = (uint8_t)dmr_csbk_bits(k,72,8);
 }
 // Connect Plus data channel grant (ConnectPlusDataChannelGrant.java:41-46)
 static void parse_con_plus_data_channel_grant(struct dmr_csbk_con_plus_data_channel_grant *g,struct dmr_csbk_block const *k){
@@ -1776,7 +1790,8 @@ static void describe_body(char *buf,size_t size,size_t *len,struct dmr_csbk_mess
     break;
   case DMR_CSBK_CON_PLUS_VOICE_CHANNEL_USER: {
     struct dmr_csbk_con_plus_voice_channel_user const *v = &m->u.con_plus_voice_channel_user;
-    append(buf,size,len,"CON+ VOICE CHANNEL USER tg=%u from=%u ",v->group,v->source);
+    append(buf,size,len,"CON+ VOICE CHANNEL USER %s=%u from=%u ",dmr_con_plus_private(v) ? "private dst" : "tg",v->group,
+           v->source);
     append_con_plus_slot(buf,size,len,&v->slot);
     break;
   }
@@ -2116,9 +2131,11 @@ int dmr_csbk_grants(struct dmr_grant grants[DMR_MAX_GRANTS],struct dmr_csbk_mess
   }
   case DMR_CSBK_CON_PLUS_VOICE_CHANNEL_USER: {
     struct dmr_csbk_con_plus_voice_channel_user const *v = &m->u.con_plus_voice_channel_user;
-    struct dmr_grant *g = add_grant(grants,&count,m,DMR_GRANT_GROUP_VOICE,DMR_GRANT_CONNECT_PLUS);
+    bool const private_call = dmr_con_plus_private(v);
+    struct dmr_grant *g = add_grant(grants,&count,m,private_call ? DMR_GRANT_UNIT_VOICE : DMR_GRANT_GROUP_VOICE,
+                                    DMR_GRANT_CONNECT_PLUS);
     g->destination = v->group;
-    g->destination_is_group = true;
+    g->destination_is_group = !private_call;
     g->source = v->source;
     g->has_source = true;
     g->channel = dmr_con_plus_slot_channel(&v->slot);

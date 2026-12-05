@@ -532,6 +532,7 @@ struct dmr_chan *dmr_chan_create(struct dmr_chan_config const *config,double sam
   struct dmr_call_config cc;
   dmr_call_config_init(&cc);
   cc.compressed_talkgroups = config->compressed_talkgroups;
+  cc.xpt_addresses = config->xpt_addresses;
   dmr_call_init(&c->tracker,&cc);
   dmr_call_set_voice_sink(&c->tracker,on_voice,c);
   dmr_call_set_start_callback(&c->tracker,on_call_start,c);

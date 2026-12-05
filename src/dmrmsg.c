@@ -103,11 +103,13 @@
 // 72 bits, three Golay(24,12) words, word w made of frame w of bursts A to F in turn. The 36 data bits
 // are a 32-bit IV and a CRC-4 (x^4 + x + 1, the remainder XORed with 0xF at the end, as sdrtrunk and
 // DSD-FME do). Checked against sdrtrunk's code
-// only (VoiceMessage.java:37-42, 103-110; VoiceSuperFrameProcessor.java:46-48, 199-273), with no
-// vector from a real system; sdrtrunk counts the parity over all 72 bits instead of the word's 24,
-// which is not copied. On a clear call the same bits are speech, and three random words pass Golay and
-// the CRC-4 about one superframe in 90; with at most 3 corrected bits in all (the default
-// hidden_iv_max_golay_errors) under one in 10 million. Even so an IV says nothing about encryption:
+// (VoiceMessage.java:37-42, 103-110; VoiceSuperFrameProcessor.java:46-48, 199-273) and on an on-air
+// Enhanced Privacy capture (GopherTrunk, Apache-2.0, internal/radio/dmr/voice/testdata/
+// ep_issue1187_ptt1.json, by mrscanner2008): its three superframes give 098c9dff, 3733775d and 8ccc98e9
+// with no corrections, each the step of the MI before (dmr_mi_next()). sdrtrunk counts the parity over
+// all 72 bits instead of the word's 24, which is not copied. On a clear call the same bits are speech,
+// and three random words pass Golay and the CRC-4 about one superframe in 90; with at most 3 corrected
+// bits in all (the default hidden_iv_max_golay_errors) under one in 10 million. Even so an IV says nothing about encryption:
 // it is for a transmission already known to be encrypted.
 //
 // Short LC (TS 102 361-1 9.1.4, -2 7.1.3): the CACH of a base station carries 17 payload bits ahead
@@ -229,9 +231,13 @@ char const *dmr_lc_kind_name(enum dmr_lc_kind k){
   case DMR_LC_GPS_INFO: return "GPS INFO";
   case DMR_LC_TERMINATOR_DATA: return "TERMINATOR DATA";
   case DMR_LC_MOTOROLA_GROUP_VOICE: return "MOTOROLA GROUP VOICE";
+  case DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE: return "MOTOROLA UNIT-TO-UNIT VOICE";
   case DMR_LC_CAP_PLUS_WIDE_AREA_VOICE: return "CAP+ WIDE-AREA VOICE";
+  case DMR_LC_CAP_PLUS_PRIVATE_VOICE: return "CAP+ PRIVATE VOICE";
   case DMR_LC_CAP_MAX_GROUP_VOICE: return "CAPMAX GROUP VOICE";
-  case DMR_LC_CAP_PLUS_ENCRYPTED_VOICE: return "CAP+ VOICE 0x20";
+  case DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE: return "CAPMAX UNIT-TO-UNIT VOICE";
+  case DMR_LC_MOTOROLA_RAS_GROUP_VOICE: return "MOTOROLA RAS GROUP VOICE";
+  case DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE: return "MOTOROLA RAS UNIT-TO-UNIT VOICE";
   case DMR_LC_MOTOROLA_ENCRYPTION_PARAMETERS: return "MOTOROLA ENCRYPTION PARAMETERS";
   case DMR_LC_HYTERA_GROUP_VOICE: return "HYTERA GROUP VOICE";
   case DMR_LC_HYTERA_UNIT_TO_UNIT_VOICE: return "HYTERA UNIT-TO-UNIT VOICE";
@@ -360,19 +366,34 @@ void dmr_lc_parse(struct dmr_lc *lc,uint8_t const lc9[9]){
       lc->body = DMR_LCB_CAP_PLUS_WIDE_AREA_VOICE;
       break;
     }
-    case 0x10: lc_voice_user(lc,lc9,DMR_LC_CAP_MAX_GROUP_VOICE,true); break;
-    case 0x14: case 0x15: case 0x16: case 0x17: lc_talker_alias(lc,lc9,0x14); break;
-    case 0x20: {
-      struct dmr_lc_cap_plus_encrypted_voice *v = &lc->u.cap_plus_encrypted;
+    // The private calls: dsd-neo dmr_flco.c (935-975 at add257a) and dsd-fme dmr_flco.c (639-643 at
+    // d6b64f3) read 0x03 and 0x13 as unit-to-unit voice in the standard layout, and 0x07, "a cap+ txi
+    // private call" (dsd-fme 225-235; dsd-neo 475-479), with the called radio where the standard layout
+    // has it, a rest LSN and a 16-bit source. One source each (dsd-neo follows dsd-fme); no capture here.
+    // Without them such a call had no identity, and its LC never said whether it was encrypted
+    case 0x03: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE,false); break;
+    case 0x07: {
+      struct dmr_lc_cap_plus_private_voice *v = &lc->u.cap_plus_private;
       v->options = lc9[2];
-      v->unknown1 = lc9[3];
-      v->target = (uint16_t)octet_field(lc9,32,16);
-      v->unknown2 = lc9[6];
+      v->target = octet_field(lc9,24,24);
+      v->unknown = (uint8_t)octet_field(lc9,48,4);
+      v->rest_lsn = (uint8_t)octet_field(lc9,52,4);
       v->source = (uint16_t)octet_field(lc9,56,16);
-      lc->kind = DMR_LC_CAP_PLUS_ENCRYPTED_VOICE;
-      lc->body = DMR_LCB_CAP_PLUS_ENCRYPTED_VOICE;
+      lc->kind = DMR_LC_CAP_PLUS_PRIVATE_VOICE;
+      lc->body = DMR_LCB_CAP_PLUS_PRIVATE_VOICE;
       break;
     }
+    case 0x10: lc_voice_user(lc,lc9,DMR_LC_CAP_MAX_GROUP_VOICE,true); break;
+    case 0x13: lc_voice_user(lc,lc9,DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE,false); break;
+    case 0x14: case 0x15: case 0x16: case 0x17: lc_talker_alias(lc,lc9,0x14); break;
+    // Restricted access (RAS) sets the opcode's 0x20 bit in a call's LC, which is otherwise the usual one:
+    // 0x20 a group call, 0x23 a private call, 24-bit addresses (trunk-recorder-pro, GPL-3,
+    // crates/trunk-core/src/dmr d723d5ec; DSD-FME and dsd-neo read 0x20 as a RAS group call too).
+    // sdrtrunk read 0x20 as 16-bit addresses at 32-47 and 56-71 (CapacityPlusEncryptedVoiceChannelUser.java),
+    // the same numbers whenever octets 3 and 6 are 0, as on the system it was seen on. 0x21 is not a
+    // call LC with the bit set (it is the encryption parameters, below), so the bit is not masked off
+    case 0x20: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_RAS_GROUP_VOICE,true); break;
+    case 0x23: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE,false); break;
     case 0x21: {
       struct dmr_lc_encryption_parameters *e = &lc->u.encryption;
       e->key_id = lc9[2];
@@ -421,7 +442,11 @@ bool dmr_lc_voice_identity(struct dmr_lc const *lc,struct dmr_voice_identity *id
   case DMR_LC_GROUP_VOICE:
   case DMR_LC_UNIT_TO_UNIT_VOICE:
   case DMR_LC_MOTOROLA_GROUP_VOICE:
+  case DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE:
   case DMR_LC_CAP_MAX_GROUP_VOICE:
+  case DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE:
+  case DMR_LC_MOTOROLA_RAS_GROUP_VOICE:
+  case DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE:
   case DMR_LC_HYTERA_GROUP_VOICE:
     v.group = lc->u.voice_user.group;
     v.destination = lc->u.voice_user.destination;
@@ -434,11 +459,12 @@ bool dmr_lc_voice_identity(struct dmr_lc const *lc,struct dmr_voice_identity *id
     v.options = lc->u.wide_area.options;
     v.address_bits = 16;
     break;
-  case DMR_LC_CAP_PLUS_ENCRYPTED_VOICE:
-    v.destination = lc->u.cap_plus_encrypted.target;
-    v.source = lc->u.cap_plus_encrypted.source;
-    v.options = lc->u.cap_plus_encrypted.options;
-    v.address_bits = 16;
+  case DMR_LC_CAP_PLUS_PRIVATE_VOICE:
+    v.group = false;
+    v.destination = lc->u.cap_plus_private.target;
+    v.source = lc->u.cap_plus_private.source;
+    v.options = lc->u.cap_plus_private.options;
+    v.address_bits = 16; // the source; Capacity Plus radio IDs are 16 bits
     break;
   case DMR_LC_HYTERA_UNIT_TO_UNIT_VOICE:
     v.group = false;
@@ -456,8 +482,8 @@ bool dmr_lc_voice_identity(struct dmr_lc const *lc,struct dmr_voice_identity *id
 
 // FID 0x10 FLCO 0x20 says what its service options say, like every voice LC: the name "encrypted
 // voice" is sdrtrunk's from one observation (LCOpcode.java), and sdrtrunk itself takes the call's
-// encryption from the options bit (DMRDecoderState.java); DSD-FME and dsd-neo read it as a RAS group
-// call, privacy from bit 0x40 (dmr_flco.c). Read from the opcode, a clear call was taken as encrypted
+// encryption from the options bit (DMRDecoderState.java); DSD-FME, dsd-neo and trunk-recorder-pro read
+// it as a RAS group call, privacy from bit 0x40. Read from the opcode, a clear call was taken as encrypted
 enum dmr_lc_privacy dmr_lc_privacy(struct dmr_lc const *lc){
   if(lc->kind == DMR_LC_MOTOROLA_ENCRYPTION_PARAMETERS)
     return DMR_LC_ENCRYPTED;
@@ -508,10 +534,13 @@ int dmr_lc_describe(char *buf,size_t size,struct dmr_lc const *lc){
     describe_options(buf,size,&len,v->options);
     break;
   }
-  case DMR_LCB_CAP_PLUS_ENCRYPTED_VOICE: {
-    struct dmr_lc_cap_plus_encrypted_voice const *v = &lc->u.cap_plus_encrypted;
-    append(buf,size,&len," src=%u tg=%u unk=%02X/%02X",(unsigned)v->source,(unsigned)v->target,
-           (unsigned)v->unknown1,(unsigned)v->unknown2);
+  case DMR_LCB_CAP_PLUS_PRIVATE_VOICE: {
+    struct dmr_lc_cap_plus_private_voice const *v = &lc->u.cap_plus_private;
+    append(buf,size,&len," src=%u dst=%u",(unsigned)v->source,(unsigned)v->target);
+    if(v->rest_lsn != 0)
+      append(buf,size,&len," rest_lsn=%u",(unsigned)v->rest_lsn);
+    if(v->unknown != 0)
+      append(buf,size,&len," unk=%X",(unsigned)v->unknown);
     describe_options(buf,size,&len,v->options);
     break;
   }
@@ -542,7 +571,10 @@ int dmr_lc_describe(char *buf,size_t size,struct dmr_lc const *lc){
   }
   case DMR_LCB_GPS_INFO: {
     struct dmr_lc_gps_info const *g = &lc->u.gps;
-    append(buf,size,&len," lat=%.5f lon=%.5f error=%u",g->latitude,g->longitude,(unsigned)g->position_error);
+    if(lc->protect)
+      append(buf,size,&len," protected"); // the content is not what the fields say (dmr_ta_on_lc)
+    else
+      append(buf,size,&len," lat=%.5f lon=%.5f error=%u",g->latitude,g->longitude,(unsigned)g->position_error);
     break;
   }
   case DMR_LCB_TALKER_ALIAS_HEADER:
@@ -1157,6 +1189,25 @@ int dmr_hidden_iv_describe(char *buf,size_t size,struct dmr_hidden_iv const *iv)
   return snprintf(buf,size,"VOICE IV %08X golay_errors=%d",(unsigned)iv->iv,iv->golay_errors);
 }
 
+// The MI changes every superframe: 32 shifts of the LFSR x^32 + x^4 + x^2 + 1, and the hidden IV a
+// superframe carries is the NEXT superframe's MI (the PI header's is the first superframe's). DSD-FME
+// dmr_pi.c LFSR() and dmr_alg_refresh(); GopherTrunk (Apache-2.0, github.com/MattCheramie/GopherTrunk)
+// internal/radio/dmr/voice/ep.go AdvanceMI / RewindMI, checked there on an on-air Enhanced Privacy
+// (ARC4) capture whose three hidden IVs each equal the step from the MI before (GopherTrunk issue 1187,
+// capture by mrscanner2008). The shift is a bijection, so a late entrant can step back
+uint32_t dmr_mi_next(uint32_t mi){
+  uint64_t l = mi;
+  for(int i=0; i < 32; i++)
+    l = (l << 1) | (((l >> 31) ^ (l >> 3) ^ (l >> 1)) & 1);
+  return (uint32_t)l;
+}
+uint32_t dmr_mi_previous(uint32_t mi){
+  uint32_t l = mi;
+  for(int i=0; i < 32; i++)
+    l = (l >> 1) | (((l ^ (l >> 2) ^ (l >> 4)) & 1) << 31);
+  return l;
+}
+
 uint8_t dmr_hidden_iv_crc4(uint32_t iv){
   uint8_t bits[32];
   uint_to_bits(iv,32,bits);
@@ -1642,7 +1693,12 @@ static bool ta_assemble(struct dmr_ta_assembler *a,struct dmr_talker_alias *alia
   return true;
 }
 
+// An LC with the protect flag set is protected content: its alias octets (and a GPS LC's position) are
+// not what the fields say, so it is not used, and a block of another FID than its header's is another
+// alias (trunk-recorder-pro, GPL-3, crates/trunk-core/src/dmr/alias.rs and gps.rs)
 bool dmr_ta_on_lc(struct dmr_ta_assembler *a,struct dmr_talker_alias *alias,struct dmr_lc const *lc){
+  if(lc->protect)
+    return false;
   if(lc->body == DMR_LCB_TALKER_ALIAS_HEADER){
     struct dmr_lc_talker_alias_header const *h = &lc->u.alias_header;
     if(a->have_header && (h->format != a->header.format || h->length != a->header.length
@@ -1650,10 +1706,15 @@ bool dmr_ta_on_lc(struct dmr_ta_assembler *a,struct dmr_talker_alias *alias,stru
       memset(a->have_block,0,sizeof a->have_block); // another alias: the blocks held were the old one's
     a->header = *h;
     a->have_header = true;
+    a->fid = lc->fid;
   } else if(lc->body == DMR_LCB_TALKER_ALIAS_BLOCK){
     struct dmr_lc_talker_alias_block const *b = &lc->u.alias_block;
     if(b->block < 1 || b->block > 3)
       return false;
+    if(a->have_header && lc->fid != a->fid){
+      a->have_header = false; // another alias: what was held is the old one's
+      memset(a->have_block,0,sizeof a->have_block);
+    }
     memcpy(a->blocks[b->block - 1],b->data,sizeof b->data);
     a->have_block[b->block - 1] = true;
   } else {

@@ -70,6 +70,7 @@ struct dmr_chan_config {
   // sync (sdrtrunk's automatic mode, DMRSyncModeMonitor.java, GPL-3, Dennis Sheirer). Notices say so
   bool auto_stations;
   bool compressed_talkgroups;      // the system's talkgroups in the dialable form (dmrcall.h)
+  bool xpt_addresses;              // a Hytera XPT site: its voice LCs carry 16-bit addresses (dmrcall.h)
   bool decode_data;                // packet data (dmrdata.h; default true)
   // The site this carrier belongs to, and the control log its lines go to (both the owner's, shared
   // by the site's channels, outliving the channel; either may be NULL: no CSBKs decoded then without
