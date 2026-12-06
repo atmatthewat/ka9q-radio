@@ -52,7 +52,8 @@ Comment:
  src/dmrcsbk.c (the Connect Plus call type, the Tier III channel number
  rules) follow DSD-FME and dsd-neo, ISC, Copyright lwvmobile and
  arancormonk. src/dmrcall.c (Hytera XPT call addresses) and src/dmrmsg.c
- (Motorola restricted-access link control, protected talker aliases) follow
+ (24-bit addresses in Motorola link control 0x20 and 0x23, protected talker
+ aliases) follow
  trunk-recorder-pro, GPL-3.0+, Copyright Luke Berndt and others; the
  message indicator's step per superframe in src/dmrmsg.c follows DSD-FME and
  GopherTrunk (github.com/MattCheramie/GopherTrunk), Apache-2.0.

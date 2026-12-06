@@ -2179,14 +2179,14 @@ CREDITS
        call link control, the Motorola data encryption header's encryption
        bits, the Connect Plus call type and the Tier III channel number rules
        follow DSD-FME (lwvmobile) and dsd-neo (arancormonk), both ISC. The
-       16-bit addresses of Hytera XPT calls, Motorola's restricted-access link
-       control and the treatment of protected talker aliases follow trunk-
-       recorder-pro (Luke Berndt and others, GPL-3). The message indicator's
-       step from one superframe to the next follows DSD-FME and GopherTrunk
-       (github.com/MattCheramie/GopherTrunk, Apache-2.0), and was checked on
-       an on-air capture from GopherTrunk's tests (by mrscanner2008). Speech
-       decoding uses mbelib (https://github.com/szechyjs/mbelib) when it is
-       installed.
+       16-bit addresses of Hytera XPT calls, the 24-bit addresses of
+       Motorola's link control 0x20 and 0x23, and the treatment of protected
+       talker aliases follow trunk-recorder-pro (Luke Berndt and others,
+       GPL-3). The message indicator's step from one superframe to the next
+       follows DSD-FME and GopherTrunk (github.com/MattCheramie/GopherTrunk,
+       Apache-2.0), and was checked on an on-air capture from GopherTrunk's
+       tests (by mrscanner2008). Speech decoding uses mbelib
+       (https://github.com/szechyjs/mbelib) when it is installed.
 
        Much of what is here was first worked out, prototyped and run in
        production by the author in the receivers behind scanrad.io.  That is

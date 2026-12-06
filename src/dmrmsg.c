@@ -236,8 +236,8 @@ char const *dmr_lc_kind_name(enum dmr_lc_kind k){
   case DMR_LC_CAP_PLUS_PRIVATE_VOICE: return "CAP+ PRIVATE VOICE";
   case DMR_LC_CAP_MAX_GROUP_VOICE: return "CAPMAX GROUP VOICE";
   case DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE: return "CAPMAX UNIT-TO-UNIT VOICE";
-  case DMR_LC_MOTOROLA_RAS_GROUP_VOICE: return "MOTOROLA RAS GROUP VOICE";
-  case DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE: return "MOTOROLA RAS UNIT-TO-UNIT VOICE";
+  case DMR_LC_MOTOROLA_GROUP_VOICE_20: return "MOTOROLA GROUP VOICE (0x20)";
+  case DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE_23: return "MOTOROLA UNIT-TO-UNIT VOICE (0x23)";
   case DMR_LC_MOTOROLA_ENCRYPTION_PARAMETERS: return "MOTOROLA ENCRYPTION PARAMETERS";
   case DMR_LC_HYTERA_GROUP_VOICE: return "HYTERA GROUP VOICE";
   case DMR_LC_HYTERA_UNIT_TO_UNIT_VOICE: return "HYTERA UNIT-TO-UNIT VOICE";
@@ -386,14 +386,19 @@ void dmr_lc_parse(struct dmr_lc *lc,uint8_t const lc9[9]){
     case 0x10: lc_voice_user(lc,lc9,DMR_LC_CAP_MAX_GROUP_VOICE,true); break;
     case 0x13: lc_voice_user(lc,lc9,DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE,false); break;
     case 0x14: case 0x15: case 0x16: case 0x17: lc_talker_alias(lc,lc9,0x14); break;
-    // Restricted access (RAS) sets the opcode's 0x20 bit in a call's LC, which is otherwise the usual one:
+    // 0x20 and 0x23 are 0x00 and 0x03 with the opcode's 0x20 bit set, the LC otherwise the usual one:
     // 0x20 a group call, 0x23 a private call, 24-bit addresses (trunk-recorder-pro, GPL-3,
-    // crates/trunk-core/src/dmr d723d5ec; DSD-FME and dsd-neo read 0x20 as a RAS group call too).
-    // sdrtrunk read 0x20 as 16-bit addresses at 32-47 and 56-71 (CapacityPlusEncryptedVoiceChannelUser.java),
-    // the same numbers whenever octets 3 and 6 are 0, as on the system it was seen on. 0x21 is not a
-    // call LC with the bit set (it is the encryption parameters, below), so the bit is not masked off
-    case 0x20: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_RAS_GROUP_VOICE,true); break;
-    case 0x23: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE,false); break;
+    // crates/trunk-core/src/dmr d723d5ec; DSD-FME and dsd-neo read 0x20 the same way). A Capacity Max
+    // call posted by lwvmobile (sdrtrunk issue 2895, dsd-fme issue 384) shows it: its grant names TG
+    // 5790916 and radio 2720633, its voice header is FLCO 0x00 and its embedded LC FLCO 0x20, octets
+    // 3-8 the same in both. What the bit means is not known. Those decoders call it restricted access
+    // (RAS), but it does not reliably go with RAS or with encryption: Capacity Max sites with RAS
+    // usually send 0x10 in the embedded LC. sdrtrunk read 0x20 as 16-bit addresses at 32-47 and 56-71
+    // (CapacityPlusEncryptedVoiceChannelUser.java), the same numbers only when octets 3 and 6 are 0. 0x21
+    // is not a call LC with the bit set (it is the encryption parameters, below), so the bit is not
+    // masked off
+    case 0x20: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_GROUP_VOICE_20,true); break;
+    case 0x23: lc_voice_user(lc,lc9,DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE_23,false); break;
     case 0x21: {
       struct dmr_lc_encryption_parameters *e = &lc->u.encryption;
       e->key_id = lc9[2];
@@ -445,8 +450,8 @@ bool dmr_lc_voice_identity(struct dmr_lc const *lc,struct dmr_voice_identity *id
   case DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE:
   case DMR_LC_CAP_MAX_GROUP_VOICE:
   case DMR_LC_CAP_MAX_UNIT_TO_UNIT_VOICE:
-  case DMR_LC_MOTOROLA_RAS_GROUP_VOICE:
-  case DMR_LC_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE:
+  case DMR_LC_MOTOROLA_GROUP_VOICE_20:
+  case DMR_LC_MOTOROLA_UNIT_TO_UNIT_VOICE_23:
   case DMR_LC_HYTERA_GROUP_VOICE:
     v.group = lc->u.voice_user.group;
     v.destination = lc->u.voice_user.destination;
@@ -483,7 +488,7 @@ bool dmr_lc_voice_identity(struct dmr_lc const *lc,struct dmr_voice_identity *id
 // FID 0x10 FLCO 0x20 says what its service options say, like every voice LC: the name "encrypted
 // voice" is sdrtrunk's from one observation (LCOpcode.java), and sdrtrunk itself takes the call's
 // encryption from the options bit (DMRDecoderState.java); DSD-FME, dsd-neo and trunk-recorder-pro read
-// it as a RAS group call, privacy from bit 0x40. Read from the opcode, a clear call was taken as encrypted
+// it as a group call, privacy from bit 0x40. Read from the opcode, a clear call was taken as encrypted
 enum dmr_lc_privacy dmr_lc_privacy(struct dmr_lc const *lc){
   if(lc->kind == DMR_LC_MOTOROLA_ENCRYPTION_PARAMETERS)
     return DMR_LC_ENCRYPTED;
