@@ -38,8 +38,8 @@
 // Not the same call. On some systems a talkgroup number is local to each repeater (amateur DMR's
 // TG 2 or TG 9, say), so two repeaters can carry different conversations under one number at once.
 // Their frames never line up: a source still unaligned after Align_limit frames (1 s) is moved, with
-// the frames it was holding, to a stream of its own (the caller names it: dmrd uses the channel's SSRC
-// times ten plus the slot) for the rest of its transmission. Its first second is then played late.
+// the frames it was holding, to a stream of its own (the caller names it, one for each receiver and
+// slot: dmrd's own_ssrc()) for the rest of its transmission. Its first second is then played late.
 //
 // Which copy. Each frame is played Delay after it is due, from the copy with the fewest Golay
 // corrections (c0 + c1, 0 for a clean frame; a c0 whose fourth error its parity caught counts 4); a tie

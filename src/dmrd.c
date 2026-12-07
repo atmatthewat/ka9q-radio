@@ -118,7 +118,7 @@ struct decoder {
   struct configured_site *configured; // the site from the sites file the carrier belongs to, else NULL
   struct configured_channel *configured_channel; // its channel there
   char const *system_name; // "DMR", or the configured site's system
-  uint64_t refresh_voice;  // voice bursts decoded when a followed channel was last kept alive
+  uint64_t refresh_voice[3]; // voice bursts by timeslot (0 not known) when a followed channel was last kept alive
   uint64_t refresh_bursts; // bursts, likewise
   int64_t next_refresh;    // signal time of the next check, ns
 };
@@ -233,10 +233,12 @@ static bool Follow = true;            // -n: don't
 static double Hold = 5.0;             // -H: a followed channel is kept this long after the last sign of a call
 static int const Ctl_ttl = 1;         // commands to radiod, as tune and control send them
 #define MAX_ASKED 256
-// What a channel dmrd asked for is wanted for now: what the latest announcement of it said (follow()),
-// or the hunt. Only a wanted call is counted by -m; a call's voice keeps the channel only while the call
-// is wanted
+// What a channel dmrd asked for is wanted for now, by timeslot: what the latest announcement of each of
+// its timeslots said (follow()), or the hunt. A carrier with a wanted call on either timeslot is counted
+// by -m, once; a timeslot's voice keeps the carrier unless that timeslot's call was refused, so a call
+// refused on one timeslot does not let the other's wanted call go
 enum asked_for {
+  ASKED_NONE,                         // nothing announced for this timeslot
   ASKED_CALL,                         // a call to follow
   ASKED_UNWANTED,                     // a call refused (-g, -x, -m): left to run out
   ASKED_REST,                         // a site's rest channel
@@ -246,7 +248,7 @@ static struct {
   uint32_t ssrc;                      // SSRCs dmrd created in radiod (chanctl_ours(); under Ctl_mutex): a
   int radio;                          // decoder on one is a followed channel, even once radiod has let it go
   int64_t logged;
-  enum asked_for purpose;
+  enum asked_for purpose[2];          // TS1, TS2
 } Asked[MAX_ASKED];
 static int Nasked;
 // SSRCs a decoder runs on (under Ctl_mutex; a session per sender, so an SSRC may be here twice): a
@@ -1149,11 +1151,20 @@ static void *decode_task(void *arg){
   return NULL;
 }
 
-// The stream a frame goes to: a group call's talkgroup, else the channel's own for the slot
+// The stream a frame goes to: a group call's talkgroup, else the channel's for the slot (where two
+// receivers of one frequency, under one SSRC, vote their copies of a private call)
 static uint32_t frame_ssrc(struct decoder const *dp,struct dmr_chan_frame const *f){
   if(f->group && f->destination != 0)
     return f->destination;
   return dp->sp->ssrc * 10 + f->slot;
+}
+// The stream a receiver slot's frames move to when they turn out to be another conversation than their
+// stream's: this receiver's own, so that two receivers of one frequency (one SSRC, the same
+// ssrc * 10 + slot) hearing different calls each have one. 4,000,000,000 + receiver * 10 + slot: no
+// talkgroup (24 bits), and no channel's stream below 400 GHz
+#define OWN_STREAM_BASE 4000000000u
+static uint32_t own_ssrc(struct decoder const *dp,int slot){
+  return OWN_STREAM_BASE + (dp->sp->receiver % 29000000u) * 10 + (uint32_t)slot;
 }
 
 // The stream's description, for monitor's display: who, then the repeater it is being heard from,
@@ -1188,7 +1199,7 @@ static void voice_frame(void *arg,struct dmr_chan_frame const *f){
   }
   char desc[256];
   describe(desc,sizeof desc,dp,f);
-  dmr_voter_frame(Voter,ssrc,dp->sp->ssrc * 10 + f->slot,desc,dp->sp->receiver,dp->sp->ssrc,f->slot,f->bits,f->when);
+  dmr_voter_frame(Voter,ssrc,own_ssrc(dp,f->slot),desc,dp->sp->receiver,dp->sp->ssrc,f->slot,f->bits,f->when);
 }
 
 // A transmission started or ended on a slot
@@ -1544,12 +1555,22 @@ static int find_asked(uint32_t ssrc){ // under Ctl_mutex; -1: not asked for
       return j;
   return -1;
 }
-// Calls followed now (under Ctl_mutex): channels dmrd asked for for a wanted call, still asked for or
-// up, but Asked[except]
+// An announcement for timeslot 1 or 2 says what that timeslot is wanted for; one that names neither (or
+// the hunt), both. Under Ctl_mutex
+static void set_purpose(int asked,int timeslot,enum asked_for p){
+  for(int t=1; t <= 2; t++)
+    if(timeslot != 1 && timeslot != 2 ? true : timeslot == t)
+      Asked[asked].purpose[t - 1] = p;
+}
+static bool purpose_either(int asked,enum asked_for p){
+  return Asked[asked].purpose[0] == p || Asked[asked].purpose[1] == p;
+}
+// Calls followed now (under Ctl_mutex): channels dmrd asked for for a wanted call on either timeslot,
+// still asked for or up, but Asked[except]
 static int calls_followed(int except){
   int n = 0;
   for(int j=0; j < Nasked; j++){
-    if(j == except || Asked[j].purpose != ASKED_CALL)
+    if(j == except || !purpose_either(j,ASKED_CALL))
       continue;
     enum chanctl_state const st = chanctl_state(Radios[Asked[j].radio].ctl,Asked[j].ssrc,NULL,NULL);
     n += st == CHANCTL_PENDING || st == CHANCTL_UP;
@@ -1578,9 +1599,10 @@ static bool refusal_due(uint64_t hz,uint32_t talkgroup){
 
 // Ask for the repeater an announcement names, unless a decoder is already on it that dmrd did not ask
 // for, or the call is one not to follow (-g, -x, -m; never the rest channel). Every announcement of a
-// channel dmrd asked for says what it is wanted for now: a call on the rest channel dmrd follows (as a
-// Capacity Plus call takes the rest channel) is checked and counted like any other, and a refused one is
-// no longer kept by its voice. 'who' and 'when' are for the lines written
+// channel dmrd asked for says what its timeslot is wanted for now: a call on the rest channel dmrd follows
+// (as a Capacity Plus call takes the rest channel) is checked and counted like any other, and a refused
+// one's voice no longer keeps the carrier (the other timeslot's wanted call still does). 'who' and 'when'
+// are for the lines written
 static void follow(char const *who,int64_t when,struct dmr_follow const *f){
   if(f->frequency_hz == 0)
     return; // nowhere to tune: the site has logged it
@@ -1616,7 +1638,7 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
         snprintf(why,sizeof why,"already following %d calls (-m)",Max_calls);
       if(why[0] != '\0'){
         if(asked >= 0)
-          Asked[asked].purpose = ASKED_UNWANTED; // not refreshed: it goes when its time runs out
+          set_purpose(asked,f->timeslot,ASKED_UNWANTED); // its voice no longer keeps the carrier
         if(refusal_due(f->frequency_hz,f->talkgroup))
           snprintf(text,sizeof text,"not followed %s: %s; %s",where,why,f->what);
         covered = true;
@@ -1640,9 +1662,10 @@ static void follow(char const *who,int64_t when,struct dmr_follow const *f){
       Asked[asked].ssrc = ssrc;
       Asked[asked].radio = i;
       Asked[asked].logged = 0;
+      Asked[asked].purpose[0] = Asked[asked].purpose[1] = ASKED_NONE;
     }
     if(asked >= 0)
-      Asked[asked].purpose = f->rest ? ASKED_REST : ASKED_CALL;
+      set_purpose(asked,f->timeslot,f->rest ? ASKED_REST : ASKED_CALL);
     // A line when the channel is asked for while no decoder is on it (at most every 2 s: the
     // announcements repeat until its I/Q arrives)
     int64_t const now_ns = gps_time_ns();
@@ -1726,10 +1749,20 @@ static bool was_asked(uint32_t ssrc){
   return asked;
 }
 
-// A followed channel is kept while it carries voice, checked twice a second, unless its call was refused
-// (-g, -x, -m). Not any burst: a repeater that is also a rest channel sends its beacons between calls
+// A followed channel is kept while it carries voice, checked twice a second, on a timeslot whose call
+// was not refused (-g, -x, -m): a call refused on one timeslot leaves the other's call kept. Voice whose
+// timeslot is not known yet keeps it unless both were refused. Not any burst: a repeater that is also a
+// rest channel sends its beacons between calls.
 // A probe (hunting) is kept while it carries any bursts: a control channel's beacons are what was sought.
 // Each channel of a configured site also says when the site was last heard, for hunting
+static bool keeps_carrier(int asked,bool const voice_on[3]){ // under Ctl_mutex; asked -1: not asked for
+  if(asked >= 0 && purpose_either(asked,ASKED_PROBE))
+    return true;
+  for(int t=1; t <= 2; t++)
+    if(voice_on[t] && (asked < 0 || Asked[asked].purpose[t - 1] != ASKED_UNWANTED))
+      return true;
+  return voice_on[0] && (asked < 0 || Asked[asked].purpose[0] != ASKED_UNWANTED || Asked[asked].purpose[1] != ASKED_UNWANTED);
+}
 static void keep_followed(struct decoder *dp,int64_t now){
   if(now == 0 || now < dp->next_refresh)
     return;
@@ -1737,18 +1770,19 @@ static void keep_followed(struct decoder *dp,int64_t now){
   struct dmr_chan_stats st;
   dmr_chan_get_stats(dp->chan,&st);
   bool const bursts = st.bursts != dp->refresh_bursts;
-  bool const voice = st.voice_bursts != dp->refresh_voice;
+  bool voice_on[3];
+  for(int t=0; t < 3; t++){
+    voice_on[t] = st.voice_by_slot[t] != dp->refresh_voice[t];
+    dp->refresh_voice[t] = st.voice_by_slot[t];
+  }
   dp->refresh_bursts = st.bursts;
-  dp->refresh_voice = st.voice_bursts;
   if(bursts && dp->configured != NULL)
     atomic_store(&dp->configured->last_heard,gps_time_ns());
   if(!bursts)
     return;
   pthread_mutex_lock(&Ctl_mutex);
   int const asked = find_asked(dp->sp->ssrc);
-  bool const probe = asked >= 0 && Asked[asked].purpose == ASKED_PROBE;
-  bool const refused = asked >= 0 && Asked[asked].purpose == ASKED_UNWANTED;
-  if((voice && !refused) || probe){
+  if(keeps_carrier(asked,voice_on)){
     for(int i=0; i < Nradios; i++){
       if(chanctl_ours(Radios[i].ctl,dp->sp->ssrc)){
         chanctl_refresh(Radios[i].ctl,dp->sp->ssrc);
@@ -1816,7 +1850,7 @@ static void hunt(int64_t now){
           Asked[asked].logged = 0;
         }
         if(asked >= 0)
-          Asked[asked].purpose = ASKED_PROBE;
+          set_purpose(asked,0,ASKED_PROBE);
         cs->probe_until = now + (int64_t)(Probe_time * BILLION);
         if(Verbose){
           char ts[100];

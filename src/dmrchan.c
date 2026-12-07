@@ -280,8 +280,10 @@ static void on_burst(void *arg,struct dmr_burst const *from_sink){
     if(c->auto_stations)
       note_family(c,burst.sync,burst.timestamp_us);
   }
-  if(dmr_is_voice(burst.kind))
+  if(dmr_is_voice(burst.kind)){
     c->stats.voice_bursts++;
+    c->stats.voice_by_slot[burst.slot <= 2 ? burst.slot : 0]++;
+  }
 
   dmr_call_on_time(&c->tracker,&c->channel,burst.timestamp_us);
   struct dmr_burst_messages m;
