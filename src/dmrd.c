@@ -1560,11 +1560,16 @@ static int find_asked(uint32_t ssrc){ // under Ctl_mutex; -1: not asked for
   return -1;
 }
 // An announcement for timeslot 1 or 2 says what that timeslot is wanted for; one that names neither (or
-// the hunt), both. Under Ctl_mutex
+// the hunt), both. Any announcement ends a probe on both: the carrier's purpose is known, and a timeslot
+// left a probe would keep the carrier on any burst (keeps_carrier()), a refused call's included. Under
+// Ctl_mutex
 static void set_purpose(int asked,int timeslot,enum asked_for p){
-  for(int t=1; t <= 2; t++)
+  for(int t=1; t <= 2; t++){
     if(timeslot != 1 && timeslot != 2 ? true : timeslot == t)
       Asked[asked].purpose[t - 1] = p;
+    else if(p != ASKED_PROBE && Asked[asked].purpose[t - 1] == ASKED_PROBE)
+      Asked[asked].purpose[t - 1] = ASKED_NONE;
+  }
 }
 static bool purpose_either(int asked,enum asked_for p){
   return Asked[asked].purpose[0] == p || Asked[asked].purpose[1] == p;

@@ -585,7 +585,7 @@ int dmr_talker_alias_describe(char *buf,size_t size,struct dmr_talker_alias cons
 struct dmr_ta_assembler {
   bool have_header;
   struct dmr_lc_talker_alias_header header;
-  uint8_t fid;                // the header's
+  uint8_t fid;                // of what is held, header or blocks
   bool have_block[3];
   uint8_t blocks[3][56];
   bool have_reported;

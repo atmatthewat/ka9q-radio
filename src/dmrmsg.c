@@ -1699,11 +1699,22 @@ static bool ta_assemble(struct dmr_ta_assembler *a,struct dmr_talker_alias *alia
 }
 
 // An LC with the protect flag set is protected content: its alias octets (and a GPS LC's position) are
-// not what the fields say, so it is not used, and a block of another FID than its header's is another
-// alias (trunk-recorder-pro, GPL-3, crates/trunk-core/src/dmr/alias.rs and gps.rs)
+// not what the fields say, so it is not used, and a header or block of another FID than what is held
+// (header or blocks: a block may come first) is another alias (trunk-recorder-pro, GPL-3,
+// crates/trunk-core/src/dmr/alias.rs and gps.rs)
 bool dmr_ta_on_lc(struct dmr_ta_assembler *a,struct dmr_talker_alias *alias,struct dmr_lc const *lc){
   if(lc->protect)
     return false;
+  if(lc->body != DMR_LCB_TALKER_ALIAS_HEADER && lc->body != DMR_LCB_TALKER_ALIAS_BLOCK)
+    return false;
+  if(lc->body == DMR_LCB_TALKER_ALIAS_BLOCK && (lc->u.alias_block.block < 1 || lc->u.alias_block.block > 3))
+    return false;
+  bool const held = a->have_header || a->have_block[0] || a->have_block[1] || a->have_block[2];
+  if(held && lc->fid != a->fid){
+    a->have_header = false; // another alias: what was held is the old one's
+    memset(a->have_block,0,sizeof a->have_block);
+  }
+  a->fid = lc->fid;
   if(lc->body == DMR_LCB_TALKER_ALIAS_HEADER){
     struct dmr_lc_talker_alias_header const *h = &lc->u.alias_header;
     if(a->have_header && (h->format != a->header.format || h->length != a->header.length
@@ -1711,19 +1722,10 @@ bool dmr_ta_on_lc(struct dmr_ta_assembler *a,struct dmr_talker_alias *alias,stru
       memset(a->have_block,0,sizeof a->have_block); // another alias: the blocks held were the old one's
     a->header = *h;
     a->have_header = true;
-    a->fid = lc->fid;
-  } else if(lc->body == DMR_LCB_TALKER_ALIAS_BLOCK){
+  } else {
     struct dmr_lc_talker_alias_block const *b = &lc->u.alias_block;
-    if(b->block < 1 || b->block > 3)
-      return false;
-    if(a->have_header && lc->fid != a->fid){
-      a->have_header = false; // another alias: what was held is the old one's
-      memset(a->have_block,0,sizeof a->have_block);
-    }
     memcpy(a->blocks[b->block - 1],b->data,sizeof b->data);
     a->have_block[b->block - 1] = true;
-  } else {
-    return false;
   }
   return ta_assemble(a,alias);
 }
