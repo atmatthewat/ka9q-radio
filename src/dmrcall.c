@@ -665,7 +665,7 @@ static void apply_lc(struct dmr_call_tracker *t,struct dmr_transmission *tx,uint
       // capture. Taken, unverified, as the MI of the superframe whose four bursts completed it (an
       // embedded LC), stepped from the next burst A; one before the voice is the first superframe's, as a
       // PI header's. It might instead name the next superframe's, as a hidden IV does; a capture of an
-      // encrypted call carrying it would settle which. The reference decoder makes the same choice
+      // encrypted call carrying it would settle which
       tx->mi_in_use = tx->voice_bursts > 0;
       tx->next_mi_known = false;
     }
