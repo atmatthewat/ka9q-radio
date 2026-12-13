@@ -576,6 +576,7 @@ enum dmr_csbk_kind {
   DMR_CSBK_CON_PLUS_DATA_WINDOW, DMR_CSBK_CAP_MAX_OPEN_MODE_UPDATE, DMR_CSBK_CAP_MAX_ADVANTAGE_MODE_UPDATE,
   DMR_CSBK_HYTERA_TALKER_STATUS, DMR_CSBK_HYTERA_XPT_SITE_STATE, DMR_CSBK_HYTERA_XPT_ADJACENT_SITES,
   DMR_CSBK_HYTERA_XPT_PREAMBLE, DMR_CSBK_HYTERA_SMS_AVAILABLE,
+  DMR_CSBK_PROTECTED,          // PF set: contents protected, not parsed (u.unknown has the bits as received)
 };
 struct dmr_csbk_unknown {
   uint8_t opcode;
@@ -638,7 +639,9 @@ struct dmr_csbk_message {
 static inline bool dmr_csbk_parsed(struct dmr_csbk_message const *m){ return m->kind != DMR_CSBK_NONE; }
 
 // Parse the payload of a block that has ALREADY passed its CRC into m->kind and m->u (the rest of m is
-// not touched). mobile_sourced: the burst carried an MS sync; it decides FID 0 CSBKO 56
+// not touched). mobile_sourced: the burst carried an MS sync; it decides FID 0 CSBKO 56. A block with
+// PF set (other than Hytera XPT's CSBKO 10 and 11, whose bits 0-1 are a sequence number) is
+// DMR_CSBK_PROTECTED, whatever its CSBKO
 void dmr_csbk_parse_body(struct dmr_csbk_message *m,struct dmr_csbk_block const *k,bool mobile_sourced);
 // Check and parse one CSBK. crc_mask: DMR_CRC_MASK_CSBK, or a vendor mask the caller decided to accept.
 // A block that fails has kind DMR_CSBK_NONE; block.observed_mask says which mask would have passed
@@ -731,7 +734,6 @@ struct dmr_grant {
   bool has_source;
   struct dmr_channel_ref channel; // NONE: the message named no usable channel (log it, do not tune)
   bool emergency;
-  bool protect_flag;            // the CSBK's PF bit (sdrtrunk calls it encrypted). Says nothing of the call's encryption
   bool duplex;                  // Tier III duplex private call
   bool activity_update;         // repeated while the call lasts: it confirms a call and does not start one
   uint8_t opcode;

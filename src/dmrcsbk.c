@@ -20,7 +20,13 @@
 // The common block (TS 102 361-2; sdrtrunk CSBKMessage.java:38-45, and OP25's dmr_slot.cc:274-278, which
 // reads the same five fields and checks the same CRC): LB (0), PF (1), CSBKO (2-7), FID (8-15), 64
 // payload bits (16-79), and a CRC-CCITT of bits 0-79, inverted and XORed with 0xA5A5 (0xAAAA for a
-// multi-block header). The CRC rule: a block that fails is never parsed and never acted on. Some
+// multi-block header). The CRC rule: a block that fails is never parsed and never acted on. PF is
+// reserved and 0 (TS 102 361-1 9.1.8, 9.3.10): a transmitter that sets it is protecting the contents,
+// so a block that passes its CRC with PF set is DMR_CSBK_PROTECTED, logged with its CSBKO, FID and
+// bits and parsed no further, and for an MBC its continuation blocks are not parsed either (as sdrtrunk's
+// pull request 2967 proposes, GPL-3, Dennis Sheirer). Read only once the CRC has passed, PF
+// cannot be set or cleared by a bit error. The exception is Hytera XPT's site state and adjacent sites
+// (FID 0x68 CSBKO 10, 11), whose bits 0-1 are a sequence number. Some
 // systems use another mask (Motorola's "RAS" among them); sdrtrunk learns such a mask after two
 // sightings and from then on accepts it unasked (DMRCrcMaskManager.java). This layer does not learn: the
 // mask that would have made the block pass is computed for every block (observed_mask), a counter keeps
@@ -131,7 +137,7 @@
 // Capacity Max voice channel updates, open mode (33, up to two talkgroups) and advantage mode (34, up to
 // four). The voice channel user and the updates repeat while the call lasts: activity_update says so.
 // Capacity Plus has no grants (its Site Status is an activity map) and Hytera Tier III uses the standard
-// ones. protect_flag is the CSBK's PF bit, which sdrtrunk reads as encryption; it never labels voice.
+// ones. A grant with PF set is protected (above) and is no grant.
 //
 // The channel map: LCN -> frequency for one site, from the configuration (what the user says is true)
 // and from the air (a C_BCAST "announce channel frequency" with its CG_AP block; sdrtrunk parses it and
@@ -1448,9 +1454,20 @@ static void set_unknown(struct dmr_csbk_message *m,struct dmr_csbk_block const *
   m->u.unknown.payload = k->payload;
 }
 
+// Hytera XPT messages whose bits 0-1 are a sequence number, not LB and PF
+static bool pf_is_sequence(struct dmr_csbk_block const *k){
+  return k->fid == DMR_FID_HYTERA_68
+    && (k->opcode == DMR_CSBKO_HYTERA_XPT_SITE_STATE || k->opcode == DMR_CSBKO_HYTERA_XPT_ADJACENT_SITES);
+}
+
 void dmr_csbk_parse_body(struct dmr_csbk_message *m,struct dmr_csbk_block const *k,bool mobile_sourced){
   assert(m != NULL && k != NULL);
   memset(&m->u,0,sizeof m->u);
+  if(k->protect && !pf_is_sequence(k)){
+    set_unknown(m,k);
+    m->kind = DMR_CSBK_PROTECTED;
+    return;
+  }
   switch(k->fid){
   case DMR_FID_STANDARD:
     switch(k->opcode){
@@ -1705,6 +1722,10 @@ static void describe_body(char *buf,size_t size,size_t *len,struct dmr_csbk_mess
            m->u.unknown.fid,(unsigned long long)m->u.unknown.payload);
     break;
   }
+  case DMR_CSBK_PROTECTED:
+    append(buf,size,len,"CSBK PROTECTED csbko=%u fid=0x%02X data=%016llX",m->u.unknown.opcode,m->u.unknown.fid,
+           (unsigned long long)m->u.unknown.payload);
+    break;
   case DMR_CSBK_ALOHA:
     describe_aloha(buf,size,len,&m->u.aloha);
     break;
@@ -1884,8 +1905,6 @@ int dmr_csbk_describe(char *buf,size_t size,struct dmr_csbk_message const *m){
   if(m->from_mbc)
     append(buf,size,&len,"MBC ");
   describe_body(buf,size,&len,m);
-  if(m->block.protect)
-    append(buf,size,&len," PF");
   if(m->has_absolute){
     char text[160];
     dmr_cgap_describe(text,sizeof text,&m->absolute);
@@ -2024,7 +2043,7 @@ void dmr_mbc_on_continuation(struct dmr_mbc_assembler *a,struct dmr_mbc_event *e
   m->from_mbc = true;
   m->mbc_continuation_blocks = (uint8_t)p->blocks;
   memcpy(m->mbc_continuation_bits,p->bits,(size_t)total);
-  if(dmr_mbc_carries_absolute(&p->header,p->mobile_sourced)){
+  if(m->kind != DMR_CSBK_PROTECTED && dmr_mbc_carries_absolute(&p->header,p->mobile_sourced)){
     m->has_absolute = true;
     dmr_cgap_parse(&m->absolute,p->bits);
   }
@@ -2090,7 +2109,6 @@ static struct dmr_grant *add_grant(struct dmr_grant *grants,int *count,struct dm
   g->kind = kind;
   g->flavor = flavor;
   g->channel = dmr_chref_none();
-  g->protect_flag = m->block.protect;
   g->opcode = m->block.opcode;
   g->fid = m->block.fid;
   g->control_slot = m->block.slot;
@@ -2194,8 +2212,6 @@ int dmr_grant_describe(char *buf,size_t size,struct dmr_grant const *g){
   append_chref(buf,size,&len,&g->channel);
   if(g->emergency)
     append(buf,size,&len," EMERGENCY");
-  if(g->protect_flag)
-    append(buf,size,&len," PF");
   if(g->duplex)
     append(buf,size,&len," duplex");
   if(g->activity_update)
