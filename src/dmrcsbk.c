@@ -2023,7 +2023,7 @@ void dmr_mbc_on_continuation(struct dmr_mbc_assembler *a,struct dmr_mbc_event *e
     return;
   }
   // A continuation carrying absolute parameters (CG_AP, MV_AP, BC_AP, VN_AP) has its header's CSBKO
-  // in bits 2-7 (TS 102 361-4 tables 7.16, 7.18, 7.21, 7.72; dsd-neo dmr_abs_params.c checks it too):
+  // in bits 2-7 (TS 102 361-4 tables 7.16, 7.18, 7.21, 7.72; dsd-neo dmr_abs_params.c, GPL-3.0+, checks it too):
   // one that does not is another message's block, and the pair is not a message
   if(p->header.fid == DMR_FID_STANDARD && dmr_mbc_carries_absolute(&p->header,p->mobile_sourced)){
     uint8_t opcode = 0;

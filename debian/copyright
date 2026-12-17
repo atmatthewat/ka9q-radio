@@ -51,6 +51,8 @@ Comment:
  CRC span, the Motorola data encryption header's encryption bits) and
  src/dmrcsbk.c (the Connect Plus call type, the Tier III channel number
  rules) follow DSD-FME and dsd-neo, ISC, Copyright lwvmobile and
+ arancormonk, except that the Tier III channel checks in src/dmrcsbk.c and
+ src/dmrcsbk.h follow dsd-neo's dmr_abs_params.c, GPL-3.0+, Copyright
  arancormonk. src/dmrcall.c (Hytera XPT call addresses) and src/dmrmsg.c
  (24-bit addresses in Motorola link control 0x20 and 0x23, protected talker
  aliases) follow

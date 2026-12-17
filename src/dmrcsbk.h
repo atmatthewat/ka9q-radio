@@ -87,7 +87,7 @@ static inline uint64_t dmr_cgap_downlink_hz(struct dmr_cgap const *p){
   return (uint64_t)p->downlink_mhz * 1000000ull + (uint64_t)p->downlink_steps * 125ull;
 }
 // CDEF type 0, a downlink of 50-999 MHz (TS 102 361-4 annex C.1.1.4 table C.7, the RXMHz range; dsd-neo
-// dmr_abs_params.c checks the same; the uplink is not tuned and not checked), and step counts below one MHz
+// dmr_abs_params.c, GPL-3.0+, checks the same; the uplink is not tuned and not checked), and step counts below one MHz
 static inline bool dmr_cgap_plausible(struct dmr_cgap const *p){
   return p->cdef_type == 0 && p->downlink_mhz >= 50 && p->downlink_mhz <= 999 && p->downlink_steps < 8000
     && p->uplink_steps < 8000;
